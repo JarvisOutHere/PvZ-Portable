@@ -3,8 +3,7 @@
 // friend's mouse into the game as player 2 (Module._pvzp_coop_*).
 "use strict";
 (function () {
-    const PEER_OPTS = window.PVZ_COOP_PEER_OPTS || { debug: 1 };
-    const STREAM_FPS = 30;
+        const STREAM_FPS = 30;
     const MAX_BITRATE = 3000000; // ~3 Mbps ceiling; WebRTC adapts down on slow links
 
     let peer = null, friendConn = null, friendCall = null, inviteUrl = "";
@@ -86,9 +85,12 @@
         return "pvzcoop-" + Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
     }
 
-    function startSharing() {
+    async function startSharing() {
         setStatus("Setting up…");
-        peer = new Peer(randomId(), PEER_OPTS);
+        peer = { destroyed: false, destroy() { this.destroyed = true; } }; // placeholder while loading
+        const opts = await window.pvzCoopPeerOptions();
+        if (peer.destroyed) { peer = null; return; }
+        peer = new Peer(randomId(), opts);
         peer.on("open", (id) => {
             inviteUrl = new URL("join.html", location.href).href + "#" + id;
             ui.link.value = inviteUrl;

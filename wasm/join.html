@@ -60,9 +60,15 @@
 
   if (!hostId) { show("This link is missing its game code. Ask your friend to send the invite link again.", true); return; }
 
-  const peer = new Peer(window.PVZ_COOP_PEER_OPTS || { debug: 1 });
+  let peer = null;
+  window.pvzCoopPeerOptions().then((opts) => { peer = new Peer(opts); wire(); });
+  function wire() {
   peer.on("open", () => {
     conn = peer.connect(hostId, { reliable: true });
+    setTimeout(() => {
+      if (!video.srcObject && overlay.style.display !== "none" && !/Couldn't|stopped|ended|already/.test(msg.textContent))
+        show("This is taking too long — your networks may be blocking the connection. Reload this page to try again, and tell your friend if it keeps happening.", true);
+    }, 30000);
     conn.on("open", () => show("Connected! Waiting for the game picture…"));
     conn.on("data", (d) => {
       if (d && d.t === "busy") show("Someone else is already playing with your friend.", true);
@@ -86,6 +92,7 @@
       show("Couldn't reach the connection service. Check your internet and reload this page.", true);
     else show("Connection problem (" + err.type + "). Reload this page to try again.", true);
   });
+  }
   go.onclick = () => {
     video.muted = false;
     video.play().then(started).catch(() => { video.muted = true; video.play().then(started); });
@@ -120,7 +127,7 @@
     else if (e.button === 2) send(2, p);
   });
   video.addEventListener("contextmenu", (e) => e.preventDefault());
-  addEventListener("beforeunload", () => peer.destroy());
+  addEventListener("beforeunload", () => { if (peer) peer.destroy(); });
 })();
 </script>
 </body>
