@@ -60,10 +60,19 @@
 
   if (!hostId) { show("This link is missing its game code. Ask your friend to send the invite link again.", true); return; }
 
-  let peer = null;
-  window.pvzCoopPeerOptions().then((opts) => { peer = new Peer(opts); wire(); });
+  let peer = null, serverOk = false;
+  show("Getting ready… (step 1 of 3)");
+  window.pvzCoopPeerOptions().then((opts) => {
+    show("Contacting the connection service… (step 2 of 3)");
+    peer = new Peer(opts); wire();
+    setTimeout(() => {
+      if (!serverOk) show("Couldn't reach the connection service. If you use a VPN, an ad blocker or Brave's shields, turn them off and reload. Or try a different network, like your phone's hotspot.", true);
+    }, 20000);
+  });
   function wire() {
   peer.on("open", () => {
+    serverOk = true;
+    show("Found the service — connecting to your friend's game… (step 3 of 3)");
     conn = peer.connect(hostId, { reliable: true });
     setTimeout(() => {
       if (!video.srcObject && overlay.style.display !== "none" && !/Couldn't|stopped|ended|already/.test(msg.textContent))
