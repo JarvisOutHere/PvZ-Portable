@@ -30,3 +30,13 @@ window.pvzCoopPeerOptions = async function () {
     }
     return opts;
 };
+
+// Chrome reads these from the other side's SDP: start the video near a sensible bitrate instead of
+// ramping up from almost nothing (kbps).
+window.pvzCoopStartBitrate = function (sdp) {
+    return sdp.replace(/^(a=fmtp:(\d+) .*)$/gm, (line, all, pt) => {
+        const isVideo = new RegExp("^a=rtpmap:" + pt + " (H264|VP8|VP9|AV1)/", "m").test(sdp);
+        if (!isVideo || /x-google-start-bitrate/.test(line)) return line;
+        return line + ";x-google-start-bitrate=1000;x-google-min-bitrate=300;x-google-max-bitrate=1500";
+    });
+};

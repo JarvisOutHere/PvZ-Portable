@@ -96,7 +96,7 @@ emcmake cmake -S "${PROJECT_DIR}" -B "${BUILD_DIR}" -G Ninja \
 cmake --build "${BUILD_DIR}" -j"${NPROC}"
 
 # Online co-op pages
-cp "${SCRIPT_DIR}/coop-host.js" "${SCRIPT_DIR}/join.html" "${SCRIPT_DIR}/extras.js" "${BUILD_DIR}/"
+cp "${SCRIPT_DIR}/coop-host.js" "${SCRIPT_DIR}/join.html" "${SCRIPT_DIR}/extras.js" "${SCRIPT_DIR}/peerjs.min.js" "${BUILD_DIR}/"
 [ -f "${BUILD_DIR}/coop-config.js" ] || cp "${SCRIPT_DIR}/coop-config.js" "${BUILD_DIR}/"
 
 echo ""

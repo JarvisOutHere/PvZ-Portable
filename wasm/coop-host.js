@@ -3,8 +3,22 @@
 // friend's mouse into the game as player 2 (Module._pvzp_coop_*).
 "use strict";
 (function () {
-        const STREAM_FPS = 30;
-    const MAX_BITRATE = 3000000; // ~3 Mbps ceiling; WebRTC adapts down on slow links
+    const STREAM_FPS = 30;
+    const STREAM_W = 800;           // PvZ's native size: never send more pixels than this
+    const MAX_BITRATE = 1500000;    // ~1.5 Mbps is plenty for 800x600 PvZ; WebRTC adapts down on slow links
+
+    // Put H.264 first in the offer: Macs (and the friend's Safari/Chrome) encode/decode it in hardware.
+    function preferH264(sdp) {
+        const lines = sdp.split("\r\n");
+        const m = lines.findIndex((l) => l.startsWith("m=video"));
+        if (m < 0) return sdp;
+        const h264 = lines.filter((l) => /^a=rtpmap:\d+ H264\//i.test(l)).map((l) => l.split(" ")[0].split(":")[1]);
+        if (!h264.length) return sdp;
+        const parts = lines[m].split(" ");
+        const pts = parts.slice(3);
+        lines[m] = parts.slice(0, 3).concat(h264.filter((p) => pts.includes(p)), pts.filter((p) => !h264.includes(p))).join(" ");
+        return window.pvzCoopStartBitrate(lines.join("\r\n"));
+    }
 
     let peer = null, friendConn = null, friendCall = null, inviteUrl = "";
 
@@ -118,9 +132,9 @@
             ui.btn.textContent = "🌻 Friend connected";
             setTimeout(() => (ui.panel.style.display = "none"), 2500);
             const stream = Module.canvas.captureStream(STREAM_FPS);
-            stream.getVideoTracks().forEach((t) => { try { t.contentHint = "detail"; } catch (e) {} });
+            stream.getVideoTracks().forEach((t) => { try { t.contentHint = "motion"; } catch (e) {} });
             audioTaps.forEach((tap) => tap.stream.getAudioTracks().forEach((t) => stream.addTrack(t)));
-            friendCall = peer.call(conn.peer, stream);
+            friendCall = peer.call(conn.peer, stream, { sdpTransform: preferH264 });
             tuneSender(friendCall);
         });
         conn.on("data", (d) => {
@@ -140,21 +154,30 @@
         conn.on("error", lost);
     }
 
+    // Keep the stream light: native 800x600, smooth frame rate over sharpness, capped bitrate.
+    // Re-applied every few seconds because the canvas resizes with the window (and Retina).
     function tuneSender(call) {
         const apply = () => {
+            if (friendCall !== call) return clearInterval(timer);
             const pc = call.peerConnection;
-            if (!pc) return setTimeout(apply, 200);
+            if (!pc || pc.connectionState !== "connected") return;
+            const scale = Math.max(1, (Module.canvas.width || STREAM_W) / STREAM_W);
             pc.getSenders().forEach((s) => {
                 if (!s.track || s.track.kind !== "video") return;
                 const p = s.getParameters();
-                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-                p.encodings[0].maxBitrate = MAX_BITRATE;
-                p.encodings[0].maxFramerate = STREAM_FPS;
-                p.degradationPreference = "maintain-resolution";
-                s.setParameters(p).catch((e) => console.warn("[coop] setParameters", e));
+                if (!p.encodings || !p.encodings.length) return;
+                const e = p.encodings[0];
+                if (Math.abs((e.scaleResolutionDownBy || 1) - scale) < 0.01 && e.maxBitrate === MAX_BITRATE &&
+                    p.degradationPreference === "balanced") return;
+                e.scaleResolutionDownBy = scale;
+                e.maxBitrate = MAX_BITRATE;
+                e.maxFramerate = STREAM_FPS;
+                p.degradationPreference = "balanced";
+                s.setParameters(p).catch((err) => console.warn("[coop] setParameters", err));
             });
         };
-        apply();
+        const timer = setInterval(apply, 2000);
+        setTimeout(apply, 500);
     }
 
     function stopSharing() {

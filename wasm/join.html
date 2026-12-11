@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Join Plants vs. Zombies co-op</title>
-<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="peerjs.min.js"></script>
 <script src="coop-config.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -21,6 +21,8 @@
     border: 0; background: #4ecca3; color: #1a1a2e; font-weight: 700; cursor: pointer; }
   #badge { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 4; font-size: 13px; padding: 4px 10px;
     border-radius: 6px; background: rgba(20,20,35,.75); color: #ff50aa; border: 1px solid #ff50aa; display: none; }
+  #stats { position: fixed; bottom: 6px; right: 8px; z-index: 4; font: 11px/1.4 ui-monospace, Menlo, monospace;
+    color: #9fe; background: rgba(0,0,0,.55); padding: 3px 7px; border-radius: 5px; display: none; cursor: pointer; }
   #fs { position: fixed; top: 8px; right: 8px; z-index: 4; font-size: 13px; padding: 4px 10px; border-radius: 6px;
     background: rgba(20,20,35,.75); color: #4ecca3; border: 1px solid #4ecca3; cursor: pointer; display: none; }
 </style>
@@ -29,6 +31,7 @@
 <div id="stage"><video id="v" autoplay playsinline></video></div>
 <div id="badge">You are P2 — the pink cursor</div>
 <button id="fs">⛶ Full screen</button>
+<div id="stats" title="Connection stats (click to hide)"></div>
 <div id="overlay">
   <h1>🌻 Plants vs. Zombies</h1>
   <p id="msg">Connecting to your friend's game…</p>
@@ -86,7 +89,8 @@
     conn.on("close", () => show("The game ended or your friend closed it. Ask them for a new link if you want to play again.", true));
   });
   peer.on("call", (call) => {
-    call.answer();
+    call.answer(undefined, { sdpTransform: window.pvzCoopStartBitrate || ((s) => s) });
+    watchCall(call);
     call.on("stream", (stream) => {
       video.srcObject = stream;
       // Browsers only allow sound after a click, so ask for one.
@@ -106,6 +110,45 @@
     video.muted = false;
     video.play().then(started).catch(() => { video.muted = true; video.play().then(started); });
   };
+
+  // Ask the browser to show frames as soon as they arrive (minimal buffering), and show live stats.
+  const statsEl = document.getElementById("stats");
+  let statsHidden = false;
+  statsEl.onclick = () => { statsHidden = true; statsEl.style.display = "none"; };
+  function watchCall(call) {
+    let last = null;
+    const tick = async () => {
+      const pc = call.peerConnection;
+      if (!pc || pc.connectionState === "closed") return;
+      pc.getReceivers().forEach((r) => {
+        try { if ("jitterBufferTarget" in r) r.jitterBufferTarget = 0; else if ("playoutDelayHint" in r) r.playoutDelayHint = 0; } catch (e) {}
+      });
+      try {
+        const st = await pc.getStats();
+        let rtt = null, fps = null, w = 0, h = 0, path = "?", bytes = 0, buf = null;
+        st.forEach((s) => {
+          if (s.type === "candidate-pair" && s.nominated && s.state === "succeeded") {
+            if (s.currentRoundTripTime != null) rtt = Math.round(s.currentRoundTripTime * 1000);
+            const l = st.get(s.localCandidateId), rm = st.get(s.remoteCandidateId);
+            path = (l && l.candidateType === "relay") || (rm && rm.candidateType === "relay") ? "relay" : "direct";
+          }
+          if (s.type === "inbound-rtp" && s.kind === "video") {
+            fps = s.framesPerSecond; w = s.frameWidth; h = s.frameHeight; bytes = s.bytesReceived;
+            if (s.jitterBufferEmittedCount) buf = Math.round(1000 * s.jitterBufferDelay / s.jitterBufferEmittedCount);
+          }
+        });
+        let kbps = "";
+        if (last) kbps = Math.round((bytes - last.bytes) * 8 / (performance.now() - last.t)) + " kbps";
+        last = { bytes, t: performance.now() };
+        if (playing && !statsHidden) {
+          statsEl.style.display = "block";
+          statsEl.textContent = "ping " + (rtt ?? "?") + " ms · " + (fps ?? "?") + " fps · " + w + "×" + h + " · " + kbps + (buf != null ? " · buffer " + buf + " ms" : "") + " · " + path;
+        }
+      } catch (e) {}
+      setTimeout(tick, 1000);
+    };
+    tick();
+  }
 
   function started() {
     playing = true;
