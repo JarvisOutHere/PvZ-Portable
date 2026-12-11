@@ -8,6 +8,7 @@
     };
     let speed = store.get("speed", 1);
     let cheats = store.get("cheats", false) || /[?&]cheats=1\b/.test(location.search);
+    let autoSun = store.get("autosun", false);
     const ui = {};
 
     function apply() {
@@ -15,6 +16,7 @@
         if (!document.body.classList.contains("game-mode")) return false;
         Module._pvzp_set_speed(speed);
         Module._pvzp_set_cheats(cheats ? 1 : 0);
+        if (Module._pvzp_set_auto_sun) Module._pvzp_set_auto_sun(autoSun ? 1 : 0);
         return true;
     }
 
@@ -27,6 +29,8 @@
         ui.speed.textContent = "⏩ " + speed + "×";
         ui.speed.classList.toggle("pvzx-on", speed !== 1);
         ui.cheat.textContent = cheats ? "🧪 Cheats on" : "🧪 Cheats";
+        ui.sun.textContent = autoSun ? "☀️ Auto sun on" : "☀️ Auto sun";
+        ui.sun.classList.toggle("pvzx-on", autoSun);
         ui.cheat.classList.toggle("pvzx-on", cheats);
         ui.help.style.display = cheats && ui.helpOpen ? "block" : "none";
     }
@@ -46,7 +50,14 @@
             cheats = !cheats; ui.helpOpen = cheats;
             store.set("cheats", cheats); apply(); render(); refocusGame();
         };
+        ui.sun = document.createElement("button");
+        ui.sun.title = "Collect sun automatically";
+        ui.sun.onclick = () => {
+            autoSun = !autoSun;
+            store.set("autosun", autoSun); apply(); render(); refocusGame();
+        };
         bar.insertBefore(ui.cheat, bar.firstChild);
+        bar.insertBefore(ui.sun, bar.firstChild);
         bar.insertBefore(ui.speed, bar.firstChild);
 
         ui.help = document.createElement("div");
