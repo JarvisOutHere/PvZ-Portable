@@ -9708,6 +9708,24 @@ EMSCRIPTEN_KEEPALIVE void pvzp_coop_set_connected(int theConnected)
 	if (!gCoopConnected)
 		gCoopQueue.clear();
 }
+// Web extras: developer cheat keys and game speed, toggled from the page.
+EMSCRIPTEN_KEEPALIVE void pvzp_set_cheats(int theEnabled)
+{
+	if (gLawnApp)
+	{
+		gLawnApp->mCheatKeys = theEnabled != 0;
+		gLawnApp->mDebugKeysEnabled = theEnabled != 0;
+	}
+}
+EMSCRIPTEN_KEEPALIVE void pvzp_set_speed(double theMultiplier)
+{
+	if (gLawnApp)
+		gLawnApp->mUpdateMultiplier = std::clamp(theMultiplier, 0.25, 5.0);
+}
+EMSCRIPTEN_KEEPALIVE double pvzp_get_speed()
+{
+	return gLawnApp ? gLawnApp->mUpdateMultiplier : 1.0;
+}
 // theType: 0 = move, 1 = left click, 2 = right click. x/y in 800x600 game pixels.
 EMSCRIPTEN_KEEPALIVE void pvzp_coop_mouse(int theType, int x, int y)
 {
