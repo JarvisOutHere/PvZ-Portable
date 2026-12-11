@@ -35,7 +35,7 @@ jobs:
       run: |
         mkdir -p site
         cp build-wasm/pvz-portable.html build-wasm/pvz-portable.js build-wasm/pvz-portable.wasm site/
-        cp wasm/coop-host.js wasm/join.html wasm/coop-config.js wasm/extras.js site/
+        cp wasm/coop-host.js wasm/join.html wasm/coop-config.js wasm/extras.js wasm/peerjs.min.js site/
         [ -f wasm/relay-key.txt ] && cp wasm/relay-key.txt site/ || true
         cp site/pvz-portable.html site/index.html
         touch site/.nojekyll
