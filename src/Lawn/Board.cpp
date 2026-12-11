@@ -9708,6 +9708,11 @@ EMSCRIPTEN_KEEPALIVE void pvzp_coop_set_connected(int theConnected)
 	if (!gCoopConnected)
 		gCoopQueue.clear();
 }
+extern bool gPvzpAutoCollectSun;
+EMSCRIPTEN_KEEPALIVE void pvzp_set_auto_sun(int theEnabled)
+{
+	gPvzpAutoCollectSun = theEnabled != 0;
+}
 // Web extras: developer cheat keys and game speed, toggled from the page.
 EMSCRIPTEN_KEEPALIVE void pvzp_set_cheats(int theEnabled)
 {

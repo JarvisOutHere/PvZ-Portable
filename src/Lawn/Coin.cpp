@@ -730,12 +730,23 @@ void Coin::UpdateCollected()
 	}
 }
 
+// Web extra: collect sun automatically (toggled from the page).
+bool gPvzpAutoCollectSun = false;
+
 void Coin::Update()
 {
 	mCoinAge++;
 	if (mApp->mGameScene != GameScenes::SCENE_PLAYING && mApp->mGameScene != GameScenes::SCENE_AWARD && mBoard && !mBoard->mCutScene->ShouldRunUpsellBoard())
 	{
 		return;
+	}
+
+	if (gPvzpAutoCollectSun && IsSun() && !mIsBeingCollected && !mDead && mFadeCount == 0 && mCoinAge >= 25 &&
+		mBoard && !mBoard->mPaused && mApp->mGameScene == GameScenes::SCENE_PLAYING &&
+		!(mApp->IsFirstTimeAdventureMode() && mBoard->mLevel == 1))
+	{
+		PlayCollectSound();
+		Collect();
 	}
 
 	if (mFadeCount != 0)
