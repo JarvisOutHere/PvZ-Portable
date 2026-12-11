@@ -109,6 +109,8 @@ Board::Board(LawnApp* theApp)
 	mLevel = 0;
 	mCursorObject = std::make_unique<CursorObject>();
 	mCursorPreview = std::make_unique<CursorPreview>();
+	mCoopCursorObject = std::make_unique<CursorObject>();
+	mCoopCursorPreview = std::make_unique<CursorPreview>();
 	mSeedBank = std::make_unique<SeedBank>();
 	mCutScene = std::make_unique<CutScene>();
 	mSpecialGraveStoneX = -1;
@@ -5007,6 +5009,7 @@ void Board::UpdateGameObjects()
 
 	mCursorPreview->Update();
 	mCursorObject->Update();
+	CoopUpdateCursor();
 
 	for (int i = 0; i < mSeedBank->mNumPackets; i++)
 	{
@@ -5718,6 +5721,7 @@ void Board::Update()
 	mBoardUpdateCounter++;
 	mCutScene->Update();
 	UpdateMousePosition();
+	CoopProcessInput();
 	if (mApp->mGameMode == GameMode::GAMEMODE_CHALLENGE_ZEN_GARDEN)
 	{
 		mApp->mZenGarden->ZenGardenUpdate();
@@ -7499,6 +7503,7 @@ void Board::DrawUITop(Graphics* g)
 		mCursorObject->Draw(g);
 		mCursorObject->EndDraw(g);
 	}
+	CoopDraw(g);
 
 	mToolTip->Draw(g);
 	DrawDebugText(g);
@@ -9567,3 +9572,155 @@ bool Board::IsZombieTypeSpawnedOnly(ZombieType theZombieType)
 {
 	return (theZombieType == ZombieType::ZOMBIE_BACKUP_DANCER || theZombieType == ZombieType::ZOMBIE_BOBSLED || theZombieType == ZombieType::ZOMBIE_IMP);
 }
+
+
+// ============================================================================
+// Online co-op (player 2)
+// The host's browser feeds player 2's mouse events in through pvzp_coop_*().
+// Player 2 has a full second cursor (held seed packet / shovel / etc). To reuse
+// all existing game logic unchanged, we temporarily swap player 2's cursor and
+// mouse position into the board while handling their input, then swap back.
+// ============================================================================
+
+namespace {
+	struct CoopEvent { int type; int x; int y; };  // type: 0 move, 1 left down, 2 right down
+	std::vector<CoopEvent> gCoopQueue;
+	bool gCoopConnected = false;
+	int gCoopLastX = -1, gCoopLastY = -1;
+}
+
+void Board::CoopSwap()
+{
+	WidgetManager* aWM = mApp->mWidgetManager.get();
+	std::swap(mCursorObject, mCoopCursorObject);
+	std::swap(mCursorPreview, mCoopCursorPreview);
+	std::swap(aWM->mLastMouseX, mCoopMouseX);
+	std::swap(aWM->mLastMouseY, mCoopMouseY);
+	std::swap(mPrevMouseX, mCoopPrevMouseX);
+	std::swap(mPrevMouseY, mCoopPrevMouseY);
+	std::swap(mIgnoreMouseUp, mCoopIgnoreMouseUp);
+	mCoopSwapped = !mCoopSwapped;
+}
+
+static bool CoopCanAct(Board* theBoard, LawnApp* theApp)
+{
+	if (theApp->mBoard != theBoard || theBoard->mPaused || theApp->GetDialogCount() > 0)
+		return false;
+	return theApp->mGameScene == GameScenes::SCENE_PLAYING;
+}
+
+void Board::CoopProcessInput()
+{
+	if (!gCoopConnected)
+	{
+		if (mCoopActive)
+		{
+			// Player 2 left: return anything they were holding.
+			CoopSwap();
+			if (mCursorObject->mCursorType != CursorType::CURSOR_TYPE_NORMAL)
+				RefreshSeedPacketFromCursor();
+			CoopSwap();
+			mCoopActive = false;
+		}
+		gCoopQueue.clear();
+		return;
+	}
+	mCoopActive = true;
+	if (gCoopQueue.empty())
+		return;
+
+	std::vector<CoopEvent> aEvents;
+	aEvents.swap(gCoopQueue);
+	bool aCanAct = CoopCanAct(this, mApp);
+
+	CoopSwap();
+	for (const CoopEvent& e : aEvents)
+	{
+		mApp->mWidgetManager->mLastMouseX = e.x;
+		mApp->mWidgetManager->mLastMouseY = e.y;
+		if (!aCanAct || e.type == 0)
+			continue;
+		// A held seed packet can go stale if player 1 used up the sun meanwhile;
+		// planting itself still checks sun, so we only need to guard the packet.
+		if (mCursorObject->mCursorType == CursorType::CURSOR_TYPE_PLANT_FROM_BANK &&
+			(mCursorObject->mSeedBankIndex < 0 || mCursorObject->mSeedBankIndex >= mSeedBank->mNumPackets))
+		{
+			ClearCursor();
+		}
+		MouseDown(e.x - mX, e.y - mY, e.type == 2 ? -1 : 1);
+	}
+	CoopSwap();
+	// Restore host cursor shape, tooltip and hover highlights for player 1.
+	UpdateMousePosition();
+}
+
+void Board::CoopUpdateCursor()
+{
+	if (!mCoopActive)
+		return;
+	CoopSwap();
+	mCursorPreview->Update();
+	mCursorObject->Update();
+	CoopSwap();
+}
+
+void Board::CoopDraw(Graphics* g)
+{
+	if (!mCoopActive || mCoopMouseX < 0 || mTimeStopCounter > 0)
+		return;
+
+	CoopSwap();
+	if (mCursorPreview->mVisible && mCursorPreview->BeginDraw(g))
+	{
+		mCursorPreview->Draw(g);
+		mCursorPreview->EndDraw(g);
+	}
+	if (mCursorObject->BeginDraw(g))
+	{
+		mCursorObject->Draw(g);
+		mCursorObject->EndDraw(g);
+	}
+	int aX = mApp->mWidgetManager->mLastMouseX - mX;
+	int aY = mApp->mWidgetManager->mLastMouseY - mY;
+	CoopSwap();
+
+	// Player 2's pointer: a pink arrow with a "P2" tag (player 1 uses the OS cursor).
+	g->SetColorizeImages(false);
+	for (int pass = 0; pass < 2; pass++)
+	{
+		g->SetColor(pass == 0 ? Color(40, 0, 20) : Color(255, 80, 170));
+		int aInset = pass == 0 ? 0 : 2;
+		for (int row = aInset; row < 22 - aInset; row++)
+		{
+			int aW = std::max(1, (row - aInset) * 2 / 3 + 1 - aInset);
+			g->FillRect(aX + aInset, aY + row, aW, 1);
+		}
+	}
+	PvzpDrawString(g, "P2", aX + 14, aY + 30, Sexy::FONT_HOUSEOFTERROR16, Color(255, 80, 170), DrawStringJustification::DS_ALIGN_LEFT);
+}
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+extern "C" {
+EMSCRIPTEN_KEEPALIVE void pvzp_coop_set_connected(int theConnected)
+{
+	gCoopConnected = theConnected != 0;
+	if (!gCoopConnected)
+		gCoopQueue.clear();
+}
+// theType: 0 = move, 1 = left click, 2 = right click. x/y in 800x600 game pixels.
+EMSCRIPTEN_KEEPALIVE void pvzp_coop_mouse(int theType, int x, int y)
+{
+	if (!gCoopConnected)
+		return;
+	x = std::clamp(x, 0, 799);
+	y = std::clamp(y, 0, 599);
+	if (theType == 0 && !gCoopQueue.empty() && gCoopQueue.back().type == 0)
+		gCoopQueue.back() = { 0, x, y };
+	else if (gCoopQueue.size() < 256)
+		gCoopQueue.push_back({ theType, x, y });
+	gCoopLastX = x;
+	gCoopLastY = y;
+}
+}
+#endif

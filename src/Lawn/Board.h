@@ -136,6 +136,16 @@ public:
 	DataArray<GridItem>				mGridItems;
 	std::unique_ptr<CursorObject>		mCursorObject;
 	std::unique_ptr<CursorPreview>		mCursorPreview;
+	// --- Online co-op: second player's cursor state (swapped in while handling player 2) ---
+	std::unique_ptr<CursorObject>		mCoopCursorObject;
+	std::unique_ptr<CursorPreview>		mCoopCursorPreview;
+	int									mCoopMouseX = -1;
+	int									mCoopMouseY = -1;
+	int									mCoopPrevMouseX = -1;
+	int									mCoopPrevMouseY = -1;
+	bool								mCoopIgnoreMouseUp = false;
+	bool								mCoopActive = false;
+	bool								mCoopSwapped = false;
 	std::unique_ptr<MessageWidget>		mAdvice;
 	std::unique_ptr<SeedBank>			mSeedBank;
 	std::unique_ptr<GameButton>			mMenuButton;
@@ -286,6 +296,10 @@ public:
 	void							KeyUp(KeyCode) override {}
 	void							KeyDown(KeyCode theKey) override;
 	void							Update() override;
+	void							CoopSwap();
+	void							CoopProcessInput();
+	void							CoopUpdateCursor();
+	void							CoopDraw(Graphics* g);
 	void							UpdateLayers();
 	void							Draw(Graphics* g) override;
 	void							DrawBackdrop(Graphics* g);
