@@ -1,0 +1,53 @@
+name: Co-op web build (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: coop-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        fetch-depth: 0
+    - name: Setup Emscripten
+      uses: emscripten-core/setup-emsdk@v16
+    - name: Install build tools
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build
+    - name: Build co-op web version
+      run: |
+        chmod +x wasm/build-wasm.sh
+        ./wasm/build-wasm.sh --deps
+    - name: Prepare site
+      run: |
+        mkdir -p site
+        cp build-wasm/pvz-portable.html build-wasm/pvz-portable.js build-wasm/pvz-portable.wasm site/
+        cp wasm/coop-host.js wasm/join.html wasm/coop-config.js site/
+        cp site/pvz-portable.html site/index.html
+        touch site/.nojekyll
+    - uses: actions/upload-pages-artifact@v5
+      with:
+        path: site/
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+    - id: deployment
+      uses: actions/deploy-pages@v5
