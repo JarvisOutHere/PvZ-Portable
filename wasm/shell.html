@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>PvZ Portable — Web</title>
 <script src="https://cdn.jsdelivr.net/npm/jszip@3/dist/jszip.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="coop-config.js"></script>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
@@ -373,6 +375,46 @@ async function importResourceZip(file, btn) {
     }
 }
 
+// --- Remember the player's game files in this browser so next time is one click ---
+const RES_DB = 'pvzp-resources', RES_STORE = 'files';
+function openResDb() {
+    return new Promise((resolve, reject) => {
+        const req = indexedDB.open(RES_DB, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(RES_STORE);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+async function cacheResources(files) {
+    const db = await openResDb();
+    const entries = [];
+    for (const [path, file] of files) entries.push([path, new Blob([await file.arrayBuffer()])]);
+    await new Promise((resolve, reject) => {
+        const tx = db.transaction(RES_STORE, 'readwrite');
+        const st = tx.objectStore(RES_STORE);
+        st.clear();
+        for (const [path, blob] of entries) st.put(blob, path);
+        tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);
+    });
+}
+async function loadCachedResources() {
+    try {
+        const db = await openResDb();
+        const all = await new Promise((resolve, reject) => {
+            const tx = db.transaction(RES_STORE, 'readonly');
+            const st = tx.objectStore(RES_STORE);
+            const out = [];
+            const cur = st.openCursor();
+            cur.onsuccess = () => { const c = cur.result; if (c) { out.push([c.key, c.value]); c.continue(); } else resolve(out); };
+            cur.onerror = () => reject(cur.error);
+        });
+        if (collectedFiles.size || !all.length) return;
+        for (const [path, blob] of all) collectedFiles.set(path, new File([blob], path.split('/').pop()));
+        refreshUI();
+    } catch (e) { console.warn('No cached resources:', e); }
+}
+loadCachedResources();
+
 function refreshUI() {
     hasPak = collectedFiles.has('main.pak');
     hasProperties = false;
@@ -541,6 +583,7 @@ async function startGame() {
             if ((i + 1) % 4 === 0) await new Promise(r => setTimeout(r, 0));
         }
 
+        cacheResources(files).catch(e => console.warn('Resource cache failed:', e));
         loadStatus.textContent = 'Restoring saved data…';
         await ensureSaveFsReady();
 
@@ -798,5 +841,6 @@ window.onGameExit = function() {
     window.setTimeout(() => window.location.reload(), 0);
 };
 </script>
+<script src="coop-host.js"></script>
 </body>
 </html>

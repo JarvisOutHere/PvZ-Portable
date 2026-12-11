@@ -1,0 +1,173 @@
+// PvZ online co-op — host side.
+// Streams the game canvas to one friend over WebRTC (via PeerJS) and feeds the
+// friend's mouse into the game as player 2 (Module._pvzp_coop_*).
+"use strict";
+(function () {
+    const PEER_OPTS = window.PVZ_COOP_PEER_OPTS || { debug: 1 };
+    const STREAM_FPS = 30;
+    const MAX_BITRATE = 3000000; // ~3 Mbps ceiling; WebRTC adapts down on slow links
+
+    let peer = null, friendConn = null, friendCall = null, inviteUrl = "";
+
+    // Mirror the game's sound into a stream for the friend. Anything the game
+    // connects to its speakers (AudioContext.destination) is also sent here.
+    const audioTaps = new Map(); // AudioContext -> MediaStreamAudioDestinationNode
+    function tapFor(ctx) {
+        let tap = audioTaps.get(ctx);
+        if (!tap) { tap = ctx.createMediaStreamDestination(); audioTaps.set(ctx, tap); }
+        return tap;
+    }
+    const origConnect = AudioNode.prototype.connect;
+    AudioNode.prototype.connect = function (target) {
+        const r = origConnect.apply(this, arguments);
+        try {
+            if (target instanceof AudioDestinationNode) origConnect.call(this, tapFor(target.context));
+        } catch (e) {}
+        return r;
+    };
+    const ui = {};
+
+    function el(tag, attrs, text) {
+        const e = document.createElement(tag);
+        Object.assign(e, attrs || {});
+        if (text) e.textContent = text;
+        return e;
+    }
+
+    function buildUi() {
+        const bar = document.getElementById("save-toolbar");
+        ui.btn = el("button", { id: "coop-invite-btn", title: "Invite a friend to play with you" }, "🌻 Invite friend");
+        bar.insertBefore(ui.btn, bar.firstChild);
+
+        ui.panel = el("div", { id: "coop-panel" });
+        ui.panel.innerHTML =
+            '<div id="coop-title">Play together</div>' +
+            '<div id="coop-status">Setting up…</div>' +
+            '<input id="coop-link" readonly>' +
+            '<div id="coop-actions"><button id="coop-copy">Copy link</button>' +
+            '<button id="coop-close">Hide</button><button id="coop-stop">Stop sharing</button></div>' +
+            '<div id="coop-hint">Send this link to your friend (e.g. on WhatsApp). They open it in Chrome or Safari and get their own pink cursor.</div>';
+        document.getElementById("canvas-container").appendChild(ui.panel);
+        ui.status = ui.panel.querySelector("#coop-status");
+        ui.link = ui.panel.querySelector("#coop-link");
+        ui.panel.querySelector("#coop-copy").onclick = copyLink;
+        ui.panel.querySelector("#coop-close").onclick = () => (ui.panel.style.display = "none");
+        ui.panel.querySelector("#coop-stop").onclick = stopSharing;
+        ui.btn.onclick = () => {
+            ui.panel.style.display = "block";
+            if (!peer) startSharing();
+        };
+
+        const css = el("style");
+        css.textContent =
+            "#coop-panel{display:none;position:absolute;top:44px;right:8px;width:320px;z-index:11;background:rgba(20,20,35,.94);" +
+            "border:1px solid #ff50aa;border-radius:10px;padding:12px;color:#eee;font-size:14px;font-family:-apple-system,BlinkMacSystemFont,sans-serif}" +
+            "#coop-title{font-weight:700;color:#ff50aa;margin-bottom:6px}#coop-status{margin-bottom:8px;color:#ccc}" +
+            "#coop-link{width:100%;padding:6px;border-radius:6px;border:1px solid #555;background:#111;color:#eee;font-size:12px}" +
+            "#coop-actions{display:flex;gap:6px;margin-top:8px}#coop-actions button{flex:1;background:#2b2b40;color:#ff50aa;border:1px solid #ff50aa;" +
+            "border-radius:6px;padding:5px;cursor:pointer}#coop-hint{margin-top:8px;font-size:12px;color:#999;line-height:1.4}" +
+            "#coop-invite-btn{color:#ff50aa!important;border-color:#ff50aa!important}";
+        document.head.appendChild(css);
+    }
+
+    function setStatus(text) { ui.status.textContent = text; }
+
+    function copyLink() {
+        if (!inviteUrl) return;
+        ui.link.select();
+        (navigator.clipboard ? navigator.clipboard.writeText(inviteUrl) : Promise.reject())
+            .catch(() => document.execCommand("copy"))
+            .finally(() => setStatus("Link copied — send it to your friend."));
+    }
+
+    function randomId() {
+        const a = new Uint8Array(6);
+        crypto.getRandomValues(a);
+        return "pvzcoop-" + Array.from(a, (b) => b.toString(16).padStart(2, "0")).join("");
+    }
+
+    function startSharing() {
+        setStatus("Setting up…");
+        peer = new Peer(randomId(), PEER_OPTS);
+        peer.on("open", (id) => {
+            inviteUrl = new URL("join.html", location.href).href + "#" + id;
+            ui.link.value = inviteUrl;
+            setStatus("Ready. Waiting for your friend to open the link…");
+            ui.btn.textContent = "🌻 Waiting for friend";
+        });
+        peer.on("connection", onFriendConnection);
+        peer.on("disconnected", () => { if (peer && !peer.destroyed) peer.reconnect(); });
+        peer.on("error", (err) => {
+            console.warn("[coop] peer error", err);
+            if (err.type === "peer-unavailable") return;
+            setStatus("Connection problem (" + err.type + "). Try Stop sharing, then Invite again.");
+        });
+    }
+
+    function onFriendConnection(conn) {
+        if (friendConn && friendConn.open) {
+            conn.on("open", () => { conn.send({ t: "busy" }); setTimeout(() => conn.close(), 500); });
+            return;
+        }
+        friendConn = conn;
+        conn.on("open", () => {
+            Module._pvzp_coop_set_connected(1);
+            setStatus("Your friend joined! 🎉");
+            ui.btn.textContent = "🌻 Friend connected";
+            setTimeout(() => (ui.panel.style.display = "none"), 2500);
+            const stream = Module.canvas.captureStream(STREAM_FPS);
+            stream.getVideoTracks().forEach((t) => { try { t.contentHint = "detail"; } catch (e) {} });
+            audioTaps.forEach((tap) => tap.stream.getAudioTracks().forEach((t) => stream.addTrack(t)));
+            friendCall = peer.call(conn.peer, stream);
+            tuneSender(friendCall);
+        });
+        conn.on("data", (d) => {
+            if (d && typeof d.t === "number") Module._pvzp_coop_mouse(d.t | 0, d.x | 0, d.y | 0);
+        });
+        const lost = () => {
+            if (friendConn !== conn) return;
+            Module._pvzp_coop_set_connected(0);
+            if (friendCall) { try { friendCall.close(); } catch (e) {} }
+            friendConn = friendCall = null;
+            if (peer && !peer.destroyed) {
+                ui.btn.textContent = "🌻 Waiting for friend";
+                setStatus("Your friend left. The same link still works if they want to rejoin.");
+            }
+        };
+        conn.on("close", lost);
+        conn.on("error", lost);
+    }
+
+    function tuneSender(call) {
+        const apply = () => {
+            const pc = call.peerConnection;
+            if (!pc) return setTimeout(apply, 200);
+            pc.getSenders().forEach((s) => {
+                if (!s.track || s.track.kind !== "video") return;
+                const p = s.getParameters();
+                if (!p.encodings || !p.encodings.length) p.encodings = [{}];
+                p.encodings[0].maxBitrate = MAX_BITRATE;
+                p.encodings[0].maxFramerate = STREAM_FPS;
+                p.degradationPreference = "maintain-resolution";
+                s.setParameters(p).catch((e) => console.warn("[coop] setParameters", e));
+            });
+        };
+        apply();
+    }
+
+    function stopSharing() {
+        Module._pvzp_coop_set_connected(0);
+        if (friendConn) { try { friendConn.send({ t: "bye" }); } catch (e) {} }
+        if (peer) peer.destroy();
+        peer = friendConn = friendCall = null;
+        inviteUrl = "";
+        ui.link.value = "";
+        ui.btn.textContent = "🌻 Invite friend";
+        setStatus("Sharing stopped.");
+        ui.panel.style.display = "none";
+    }
+
+    window.addEventListener("beforeunload", () => { if (peer) peer.destroy(); });
+    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", buildUi);
+    else buildUi();
+})();

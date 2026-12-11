@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Join Plants vs. Zombies co-op</title>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="coop-config.js"></script>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #eee; }
+  #stage { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+  video { display: block; background: #000; outline: none; cursor: default; }
+  #overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; text-align: center; padding: 24px; background: #1a1a2e; z-index: 5; }
+  #overlay h1 { color: #4ecca3; font-size: 32px; margin-bottom: 12px; }
+  #overlay p { color: #bbb; font-size: 18px; line-height: 1.5; max-width: 520px; }
+  #overlay .you { margin-top: 18px; font-size: 15px; color: #ff50aa; }
+  #go { display: none; margin-top: 22px; font-size: 20px; padding: 12px 28px; border-radius: 10px;
+    border: 0; background: #4ecca3; color: #1a1a2e; font-weight: 700; cursor: pointer; }
+  #badge { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 4; font-size: 13px; padding: 4px 10px;
+    border-radius: 6px; background: rgba(20,20,35,.75); color: #ff50aa; border: 1px solid #ff50aa; display: none; }
+  #fs { position: fixed; top: 8px; right: 8px; z-index: 4; font-size: 13px; padding: 4px 10px; border-radius: 6px;
+    background: rgba(20,20,35,.75); color: #4ecca3; border: 1px solid #4ecca3; cursor: pointer; display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><video id="v" autoplay playsinline></video></div>
+<div id="badge">You are P2 — the pink cursor</div>
+<button id="fs">⛶ Full screen</button>
+<div id="overlay">
+  <h1>🌻 Plants vs. Zombies</h1>
+  <p id="msg">Connecting to your friend's game…</p>
+  <button id="go">Start playing</button>
+  <p class="you">You'll play with the pink “P2” cursor.<br>Click a seed packet, then click the lawn to plant. Right-click to cancel.</p>
+</div>
+<script>
+"use strict";
+(function () {
+  const W = 800, H = 600, MOVE_HZ = 30;
+  const video = document.getElementById("v"), overlay = document.getElementById("overlay");
+  const msg = document.getElementById("msg"), go = document.getElementById("go");
+  const badge = document.getElementById("badge"), fsBtn = document.getElementById("fs");
+  const hostId = decodeURIComponent(location.hash.slice(1));
+  let conn = null, lastMove = 0, pendingMove = null, playing = false;
+
+  function show(text, isError) {
+    overlay.style.display = "flex";
+    msg.textContent = text;
+    msg.style.color = isError ? "#ff8080" : "#bbb";
+  }
+
+  function fit() {
+    const s = Math.min(innerWidth / W, innerHeight / H);
+    video.style.width = Math.floor(W * s) + "px";
+    video.style.height = Math.floor(H * s) + "px";
+  }
+  addEventListener("resize", fit); fit();
+
+  if (!hostId) { show("This link is missing its game code. Ask your friend to send the invite link again.", true); return; }
+
+  const peer = new Peer(window.PVZ_COOP_PEER_OPTS || { debug: 1 });
+  peer.on("open", () => {
+    conn = peer.connect(hostId, { reliable: true });
+    conn.on("open", () => show("Connected! Waiting for the game picture…"));
+    conn.on("data", (d) => {
+      if (d && d.t === "busy") show("Someone else is already playing with your friend.", true);
+      if (d && d.t === "bye") show("Your friend stopped sharing the game.", true);
+    });
+    conn.on("close", () => show("The game ended or your friend closed it. Ask them for a new link if you want to play again.", true));
+  });
+  peer.on("call", (call) => {
+    call.answer();
+    call.on("stream", (stream) => {
+      video.srcObject = stream;
+      // Browsers only allow sound after a click, so ask for one.
+      show("Your friend's game is ready!");
+      go.style.display = "inline-block";
+    });
+  });
+  peer.on("error", (err) => {
+    console.warn("peer error", err);
+    if (err.type === "peer-unavailable") show("Couldn't find your friend's game. Make sure they still have it open, then try the link again.", true);
+    else if (err.type === "network" || err.type === "server-error" || err.type === "socket-error")
+      show("Couldn't reach the connection service. Check your internet and reload this page.", true);
+    else show("Connection problem (" + err.type + "). Reload this page to try again.", true);
+  });
+  go.onclick = () => {
+    video.muted = false;
+    video.play().then(started).catch(() => { video.muted = true; video.play().then(started); });
+  };
+
+  function started() {
+    playing = true;
+    overlay.style.display = "none";
+    badge.style.display = fsBtn.style.display = "block";
+    setTimeout(() => (badge.style.display = "none"), 6000);
+  }
+  fsBtn.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+
+  function toGame(e) {
+    const r = video.getBoundingClientRect();
+    return { x: Math.round((e.clientX - r.left) * W / r.width), y: Math.round((e.clientY - r.top) * H / r.height) };
+  }
+  function send(t, p) { if (conn && conn.open && playing) conn.send({ t: t, x: p.x, y: p.y }); }
+
+  video.addEventListener("pointermove", (e) => {
+    const p = toGame(e), now = performance.now();
+    if (now - lastMove >= 1000 / MOVE_HZ) { lastMove = now; send(0, p); pendingMove = null; }
+    else if (!pendingMove) {
+      pendingMove = p;
+      setTimeout(() => { if (pendingMove) { lastMove = performance.now(); send(0, pendingMove); pendingMove = null; } }, 1000 / MOVE_HZ);
+    } else pendingMove = p;
+  });
+  video.addEventListener("pointerdown", (e) => {
+    const p = toGame(e);
+    send(0, p);
+    if (e.button === 0) send(1, p);
+    else if (e.button === 2) send(2, p);
+  });
+  video.addEventListener("contextmenu", (e) => e.preventDefault());
+  addEventListener("beforeunload", () => peer.destroy());
+})();
+</script>
+</body>
+</html>
