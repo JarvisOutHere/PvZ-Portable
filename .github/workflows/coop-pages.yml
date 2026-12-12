@@ -39,6 +39,11 @@ jobs:
         [ -f wasm/relay-key.txt ] && cp wasm/relay-key.txt site/ || true
         cp site/pvz-portable.html site/index.html
         touch site/.nojekyll
+    - name: Add relay settings
+      env:
+        RELAY_ICE_JSON: ${{ secrets.RELAY_ICE_JSON }}
+      run: |
+        if [ -n "$RELAY_ICE_JSON" ]; then printf '%s' "$RELAY_ICE_JSON" > site/relay-ice.json; fi
     - uses: actions/upload-pages-artifact@v5
       with:
         path: site/
