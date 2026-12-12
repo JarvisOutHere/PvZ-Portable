@@ -9,6 +9,14 @@ window.PVZ_COOP_METERED_APP = window.PVZ_COOP_METERED_APP || "plasmaretas";
 window.pvzCoopPeerOptions = async function () {
     const opts = Object.assign({ debug: 1 }, window.PVZ_COOP_PEER_OPTS || {});
     const fallback = [{ urls: "stun:stun.l.google.com:19302" }];
+    // Preferred: relay settings published with the site (relay-ice.json, added at build time).
+    try {
+        const res = await fetch("relay-ice.json", { cache: "no-store" });
+        if (res.ok) {
+            const ice = await res.json();
+            if (Array.isArray(ice) && ice.length) { opts.config = { iceServers: fallback.concat(ice) }; return opts; }
+        }
+    } catch (e) {}
     let url = window.PVZ_COOP_ICE_URL;
     if (!url) {
         try {
